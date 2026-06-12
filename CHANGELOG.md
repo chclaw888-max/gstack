@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.58.2.0] - 2026-06-16
+
+## **Your builder profile's session count, tier, and the builder→founder nudge now reflect only real design sessions — the resource-tracking bookkeeping that office-hours writes after each session no longer inflates them.**
+
+After every office-hours session, gstack appends a `mode:resources` entry to your developer profile to track which founder resources it surfaced. `gstack-developer-profile read` was counting those bookkeeping entries as if they were real sessions: they padded `SESSION_COUNT`, prematurely promoted your `TIER` (introduction → welcome_back → regular → inner_circle), and helped arm `NUDGE_ELIGIBLE`. The builder→founder nudge could fire off bookkeeping alone. Now `SESSION_COUNT`, `TIER`, cross-project counts, and `NUDGE_ELIGIBLE` all filter to real sessions, and the nudge counts only `mode:builder` design sessions — so it triggers on someone who keeps coming back to *build*, which is what it was always meant to measure.
+
+### Fixed
+
+- `gstack-developer-profile read` no longer counts `mode:resources` entries toward `SESSION_COUNT` or `TIER`.
+- `NUDGE_ELIGIBLE` now requires 3+ real `mode:builder` sessions (was: any non-`startup` entry, which counted resources and excluded startup sessions), so it can no longer be armed by bookkeeping alone.
+- Added 4 regression tests covering count, tier, and nudge behavior in the presence of resource entries.
+
 ## [1.58.1.0] - 2026-06-14
 
 ## **Local evals stop lying. Spawned `claude` test children run in a sealed clean room,**
@@ -101,7 +113,6 @@ real `~/.claude` in the loop.
   agent executes instead of a half-document.
 - ios-qa daemon scenarios use unique pidfiles, fixing `already_running` collisions
   under `bun test --concurrent`.
-
 ## [1.58.0.0] - 2026-06-12
 
 ## **Your documents grow diagrams. Mermaid and excalidraw fences render as real pictures,**
@@ -207,7 +218,6 @@ pasting screenshots of diagrams into documents. Run `/diagram` for the picture,
   committed bundle is pinned to LF in .gitattributes.
 - Fixed the `operational-learning` E2E fixture (bin scripts now ship with the
   lib module they import).
-
 ## [1.57.10.0] - 2026-06-10
 
 ## **Codex review now runs by default everywhere it matters.**
@@ -1024,7 +1034,6 @@ Your telemetry choice screen now describes what actually happens, so you can opt
 
 #### For contributors
 - The consent copy and repo-basename handling live in `scripts/resolvers/preamble/`; all `SKILL.md` files and the ship goldens were regenerated from those resolvers.
-
 ## [1.55.0.0] - 2026-05-30
 
 ## **`/sync-gbrain` can no longer be the trigger that lets gbrain delete your repo. The headed browser stops crash-looping, and gbrain installs the current release instead of a pin 23 versions stale.**
