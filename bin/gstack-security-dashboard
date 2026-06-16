@@ -44,24 +44,44 @@ fi
 DATA="$(curl -sf --max-time 15 \
   "${SUPABASE_URL}/functions/v1/community-pulse" \
   -H "apikey: ${ANON_KEY}" \
-  2>/dev/null || echo "{}")"
+  2>/dev/null)"
+CURL_RC=$?
 
-# Extract the security section. Prefer jq for brace-balanced parsing of
-# nested arrays/objects (top_attack_domains etc.). Fall back to regex if
-# jq isn't installed — the regex is lossy but the dashboard degrades
-# gracefully to "0 attacks" rather than misreporting numbers.
-if command -v jq >/dev/null 2>&1; then
-  SEC_SECTION="$(echo "$DATA" | jq -rc '.security // empty | "\"security\":\(.)"' 2>/dev/null || echo "")"
-else
-  SEC_SECTION="$(echo "$DATA" | grep -o '"security":{[^}]*}' 2>/dev/null || echo "")"
+# Fail CLOSED: a security indicator must distinguish "0 attacks" from "the
+# backend errored / was unreachable / can't be parsed". Reporting 0 in those
+# cases is a fail-open — a user glances at the shield and concludes there is no
+# injection activity when the real state is unknown. Determine that up front.
+DEGRADED=0
+DEGRADE_REASON=""
+if [ "$CURL_RC" -ne 0 ] || [ -z "$DATA" ] || [ "$DATA" = "{}" ]; then
+  DEGRADED=1
+  DEGRADE_REASON="could not reach the community security backend"
+elif printf '%s' "$DATA" | grep -q '"error"[[:space:]]*:[[:space:]]*true'; then
+  # The edge function tags internal failures with an explicit error flag.
+  DEGRADED=1
+  DEGRADE_REASON="the security backend reported an internal error"
+elif ! command -v jq >/dev/null 2>&1; then
+  # Without jq the security section (nested arrays/objects) can't be parsed
+  # reliably; the old grep fallback silently emitted zeros. Treat as unknown.
+  DEGRADED=1
+  DEGRADE_REASON="jq is not installed, so security data cannot be parsed reliably (install jq)"
+fi
+
+# Extract the security section with jq (brace-balanced parsing of nested
+# arrays/objects like top_attack_domains). Only reached when not degraded.
+SEC_SECTION=""
+if [ "$DEGRADED" = "0" ]; then
+  SEC_SECTION="$(printf '%s' "$DATA" | jq -rc '.security // empty | "\"security\":\(.)"' 2>/dev/null || echo "")"
+  [ -z "$SEC_SECTION" ] && { DEGRADED=1; DEGRADE_REASON="the security section was missing from the backend response"; }
 fi
 
 if [ "$JSON_MODE" = "1" ]; then
-  # Machine-readable — echo the whole security section (or empty object)
-  if [ -n "$SEC_SECTION" ]; then
-    echo "{${SEC_SECTION}}"
+  # Machine-readable. Surface the degraded state as an explicit error instead of
+  # a fake all-zero security object, so CI/scripts never read "unknown" as "clear".
+  if [ "$DEGRADED" = "1" ]; then
+    echo '{"error":"security_data_unavailable","security":null}'
   else
-    echo '{"security":{"attacks_last_7_days":0,"top_attack_domains":[],"top_attack_layers":[],"verdict_distribution":[]}}'
+    echo "{${SEC_SECTION}}"
   fi
   exit 0
 fi
@@ -71,7 +91,18 @@ echo "gstack security dashboard"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 echo ""
 
-TOTAL="$(echo "$DATA" | grep -o '"attacks_last_7_days":[0-9]*' | grep -o '[0-9]*' | head -1 || echo "0")"
+if [ "$DEGRADED" = "1" ]; then
+  echo "Attacks detected last 7 days: unknown"
+  echo "  (Degraded: ${DEGRADE_REASON}. This is NOT a confirmed zero —"
+  echo "   your local log at ~/.gstack/security/attempts.jsonl is authoritative.)"
+  echo ""
+  echo "Your local log: ~/.gstack/security/attempts.jsonl"
+  echo "Your telemetry mode: $(${GSTACK_DIR}/bin/gstack-config get telemetry 2>/dev/null || echo unknown)"
+  exit 0
+fi
+
+TOTAL="$(printf '%s' "$DATA" | jq -r '.security.attacks_last_7_days // empty' 2>/dev/null)"
+[ -z "$TOTAL" ] && TOTAL="unknown"
 echo "Attacks detected last 7 days: ${TOTAL}"
 if [ "$TOTAL" = "0" ]; then
   echo "  (No attack attempts reported by the community yet. Good news.)"

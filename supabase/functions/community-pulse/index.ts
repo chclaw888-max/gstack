@@ -192,14 +192,22 @@ Deno.serve(async () => {
       },
     });
   } catch {
+    // Fail CLOSED on the security surface. An internal failure (DB outage,
+    // malformed cache, query error) must not masquerade as a healthy "0 attacks"
+    // response — that is fail-open on a security indicator. Tag the body with an
+    // explicit `error` flag (top level and inside `security`) so consumers can
+    // render "unknown / degraded" instead of a reassuring zero. Status stays 200
+    // so existing `curl -sf` clients still receive the body and can read the flag.
     return new Response(
       JSON.stringify({
+        error: true,
         weekly_active: 0,
         change_pct: 0,
         top_skills: [],
         crashes: [],
         versions: [],
         security: {
+          error: true,
           attacks_last_7_days: 0,
           top_attack_domains: [],
           top_attack_layers: [],
